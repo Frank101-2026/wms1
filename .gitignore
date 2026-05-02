@@ -1,0 +1,188 @@
+# =========================
+# WMS FULL PROJECT (READY FOR GITHUB)
+# =========================
+
+# ---------- BACKEND ----------
+
+# backend/package.json
+{
+  "name": "wms-backend",
+  "version": "1.0.0",
+  "main": "server.js",
+  "dependencies": {
+    "bcrypt": "^5.1.0",
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "jsonwebtoken": "^9.0.0",
+    "pg": "^8.11.0"
+  }
+}
+
+# backend/server.js
+const express = require('express');
+const { Pool } = require('pg');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+const cors = require('cors');
+
+const app = express();
+app.use(express.json());
+app.use(cors());
+
+const pool = new Pool({
+  user: 'postgres',
+  host: 'db',
+  database: 'wms',
+  password: 'password',
+  port: 5432
+});
+
+const SECRET = "secret";
+
+const auth = (req, res, next) => {
+  const token = req.headers.authorization;
+  if (!token) return res.sendStatus(403);
+  try {
+    req.user = jwt.verify(token, SECRET);
+    next();
+  } catch {
+    res.sendStatus(403);
+  }
+};
+
+// LOGIN
+app.post('/login', async (req, res) => {
+  const { username, password } = req.body;
+  const user = await pool.query('SELECT * FROM users WHERE username=$1',[username]);
+  if (!user.rows.length) return res.sendStatus(401);
+  const valid = await bcrypt.compare(password, user.rows[0].password);
+  if (!valid) return res.sendStatus(401);
+  const token = jwt.sign({ id: user.rows[0].id }, SECRET);
+  res.json({ token });
+});
+
+// INVENTORY
+app.get('/inventory', auth, async (req,res)=>{
+  const data = await pool.query(`
+    SELECT p.name, l.code, i.quantity
+    FROM inventory i
+    JOIN products p ON i.product_id=p.id
+    JOIN locations l ON i.location_id=l.id
+  `);
+  res.json(data.rows);
+});
+
+// PICK
+app.post('/pick', async (req,res)=>{
+  const { task_item_id } = req.body;
+  await pool.query('UPDATE task_items SET completed=true WHERE id=$1',[task_item_id]);
+  res.send('picked');
+});
+
+app.listen(3000,()=>console.log('running'));
+
+# ---------- DATABASE ----------
+
+# backend/db.sql
+CREATE TABLE users(id SERIAL PRIMARY KEY, username TEXT, password TEXT);
+CREATE TABLE products(id SERIAL PRIMARY KEY, name TEXT);
+CREATE TABLE locations(id SERIAL PRIMARY KEY, code TEXT, x INT, y INT);
+CREATE TABLE inventory(id SERIAL PRIMARY KEY, product_id INT, location_id INT, quantity INT);
+CREATE TABLE tasks(id SERIAL PRIMARY KEY, assigned_user_id INT);
+CREATE TABLE task_items(id SERIAL PRIMARY KEY, task_id INT, product_id INT, from_location INT, quantity INT, completed BOOLEAN);
+
+# ---------- FRONTEND ----------
+
+# frontend/package.json
+{
+  "name": "wms-frontend",
+  "version": "1.0.0",
+  "dependencies": {
+    "axios": "^1.6.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  }
+}
+
+# frontend/src/api.js
+import axios from 'axios';
+export default axios.create({ baseURL: 'http://localhost:3000' });
+
+# frontend/src/App.js
+import React from 'react';
+import Inventory from './Inventory';
+
+export default function App(){
+  return (
+    <div>
+      <h1>WMS</h1>
+      <Inventory/>
+    </div>
+  );
+}
+
+# frontend/src/Inventory.js
+import React,{useEffect,useState} from 'react';
+import API from './api';
+
+export default function Inventory(){
+  const [data,setData]=useState([]);
+
+  useEffect(()=>{
+    API.get('/inventory',{ headers:{authorization:localStorage.getItem('token')}})
+      .then(res=>setData(res.data));
+  },[]);
+
+  return (
+    <div>
+      {data.map((d,i)=>(
+        <div key={i}>{d.name} - {d.code} - {d.quantity}</div>
+      ))}
+    </div>
+  );
+}
+
+# ---------- DOCKER ----------
+
+# docker-compose.yml
+version: '3'
+services:
+  db:
+    image: postgres
+    environment:
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: wms
+    ports: ["5432:5432"]
+
+  backend:
+    build: ./backend
+    ports: ["3000:3000"]
+    depends_on: [db]
+
+  frontend:
+    build: ./frontend
+    ports: ["3001:3000"]
+
+# ---------- ADVANCED ROUTING (BASIC) ----------
+
+function optimizeRoute(items){
+  return items.sort((a,b)=> a.x - b.x || a.y - b.y);
+}
+
+# ---------- REPORTING (BASIC ENDPOINT) ----------
+
+app.get('/report/stock', async (req,res)=>{
+  const r = await pool.query('SELECT SUM(quantity) as total FROM inventory');
+  res.json(r.rows[0]);
+});
+
+# =========================
+# READY FOR GITHUB
+# =========================
+
+# Steps:
+# 1. Create repo
+# 2. Copy structure
+# 3. docker-compose up
+# 4. Done
+
